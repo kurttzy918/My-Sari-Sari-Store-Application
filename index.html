@@ -886,9 +886,15 @@
     </div>
 
     <!-- Recent sales -->
-    <div class="section-heading-row">
-      <h3 class="section-heading">🧾 Recent Sales</h3>
-      <div class="export-btns">
+    <div class="section-heading-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+      <h3 class="section-heading" style="margin: 0;">🧾 Recent Sales</h3>
+      <div class="export-btns" style="display: flex; gap: 8px; align-items: center;">
+        
+        <!-- ✅ NEW: Month Filter Dropdown -->
+        <select id="pos-month-filter" class="btn ghost sm" style="background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-color); padding: 6px 12px;">
+          <option value="">All Time</option>
+        </select>
+
         <button type="button" class="btn ghost sm" id="export-sales-excel">📊 Excel</button>
         <button type="button" class="btn ghost sm" id="export-sales-pdf">📄 PDF</button>
       </div>
@@ -924,6 +930,54 @@
        ======================================================== -->
   <main id="page-history" class="page hidden">
     <h2 class="page-title">🧾 Sales History</h2>
+
+  <!-- ============================================================
+     HISTORY PAGE — Month filter + Excel/PDF export
+     Insert INSIDE <main id="page-history">, at the top.
+     ============================================================ -->
+<section class="history-export-bar" aria-label="History export controls">
+
+  <div class="history-export-left">
+    <label class="history-export-label" for="history-month-filter">📅 Month</label>
+    <select id="history-month-filter" class="so-month-select">
+      <option value="">All Time</option>
+    </select>
+  </div>
+
+  <div class="history-export-right">
+    <button type="button" id="history-export-excel" class="btn primary sm" title="Download this month as Excel">
+      <span aria-hidden="true">📊</span> Export Excel
+    </button>
+    <button type="button" id="history-export-pdf" class="btn primary sm" title="Download this month as PDF">
+      <span aria-hidden="true">📄</span> Export PDF
+    </button>
+  </div>
+
+</section>
+
+<!-- Live summary (updates with filter) -->
+<section class="history-summary" id="history-summary" aria-live="polite">
+  <div class="hs-tile">
+    <span class="hs-label">Transactions</span>
+    <span class="hs-value" id="hs-count">0</span>
+  </div>
+  <div class="hs-tile">
+    <span class="hs-label">Total Sales</span>
+    <span class="hs-value" id="hs-total">₱0.00</span>
+  </div>
+  <div class="hs-tile">
+    <span class="hs-label">Paid</span>
+    <span class="hs-value" id="hs-paid">₱0.00</span>
+  </div>
+  <div class="hs-tile">
+    <span class="hs-label">Unpaid</span>
+    <span class="hs-value" id="hs-unpaid">₱0.00</span>
+  </div>
+  <div class="hs-tile highlight">
+    <span class="hs-label">Profit</span>
+    <span class="hs-value" id="hs-profit">₱0.00</span>
+  </div>
+</section>
 
     <div class="history-toolbar">
       <input type="search" id="history-search" placeholder="Search receipt, item, cashier…" />
@@ -1808,9 +1862,6 @@
     </button>
   </div>
 
-  <!-- 🎵 CHANGE THE SRC HERE TO YOUR OWN MP3 LINK OR FILE PATH -->
-  <audio id="bg-music" src="Justin Bieber - Mistletoe (Lyrics).mp3" loop></audio>
-
 </div> <!-- End of app-shell -->
 
 <!-- ============================================================
@@ -1824,13 +1875,94 @@
       <h3>➕ Restock Item</h3>
       <button type="button" class="btn icon-btn" id="restock-close" aria-label="Close">✕</button>
     </div>
+    
     <div class="restock-name" id="restock-item-name">—</div>
     <div class="restock-current" id="restock-current">—</div>
-    <label>
-      Quantity to add
-      <input type="number" id="restock-qty" min="1" step="1" value="10" />
+
+    <!-- Cost & Markup Row -->
+    <div class="dash-2col" style="margin-bottom: 12px; margin-top: 15px;">
+      <label>
+        New Unit Cost (₱)
+        <input type="number" id="restock-cost" min="0" step="0.01" placeholder="0.00" oninput="window.calcRestockPrice()" />
+      </label>
+      <label>
+        Markup %
+        <input type="number" id="restock-markup" min="0" step="1" placeholder="e.g. 20" oninput="window.calcRestockPrice()" />
+      </label>
+    </div>
+
+    <!-- Markdown & Final Price Row -->
+    <div class="dash-2col" style="margin-bottom: 12px;">
+      <label>
+        Markdown %
+        <input type="number" id="restock-markdown" min="0" max="100" step="1" placeholder="e.g. 5" oninput="window.calcRestockPrice()" />
+      </label>
+      <label>
+        Final Selling Price (₱)
+        <input type="number" id="restock-price" min="0" step="0.01" placeholder="0.00" oninput="window.calcRestockMarkup()" />
+      </label>
+    </div>
+
+    <!-- Quantity Row -->
+    <div class="dash-2col" style="margin-bottom: 12px;">
+      <label>
+        Quantity to add
+        <input type="number" id="restock-qty" min="1" step="1" value="10" oninput="window.calcRestockTotal()" />
+      </label>
+    </div>
+
+    <!-- Live Total Cost Calculator -->
+    <div id="restock-total-cost" style="margin-bottom: 15px; font-weight: bold; font-size: 0.95rem; color: var(--text-secondary); background: var(--bg-elevated); padding: 10px; border-radius: 8px;">
+      Total Cost for this restock: <span style="color: var(--text-primary);">₱0.00</span>
+    </div>
+
+    <button type="button" class="btn primary block" id="restock-confirm">Confirm Restock</button>
+  </div>
+</div>
+
+<!-- E-Load Checkout Modal -->
+<div id="eload-checkout-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>📱 Checkout E-Load</h3>
+      <button type="button" class="btn icon-btn" id="eload-modal-close" aria-label="Close">✕</button>
+    </div>
+
+    <div class="dash-2col" style="margin-bottom: 12px;">
+      <div style="background: var(--bg-elevated); padding: 10px; border-radius: 8px;">
+        <span style="font-size: 0.8rem; color: var(--text-secondary);">Network & Amount</span>
+        <strong id="eload-modal-summary" style="display: block; font-size: 1.1rem; margin-top: 4px;">—</strong>
+      </div>
+      <div style="background: var(--bg-elevated); padding: 10px; border-radius: 8px;">
+        <span style="font-size: 0.8rem; color: var(--text-secondary);">Phone Number</span>
+        <strong id="eload-modal-phone" style="display: block; font-size: 1.1rem; margin-top: 4px;">—</strong>
+      </div>
+    </div>
+
+    <label style="margin-bottom: 12px; display: block;">
+      Customer Name (Optional)
+      <input type="text" id="eload-modal-customer" placeholder="e.g. Juan Dela Cruz" />
     </label>
-    <button type="button" class="btn primary block" id="restock-confirm" style="margin-top:10px;">Confirm Restock</button>
+
+    <div class="dash-2col" style="margin-bottom: 12px;">
+      <label>
+        Charge Amount (₱) *
+        <input type="number" id="eload-modal-charge" min="1" step="0.01" />
+        <small style="color: var(--text-secondary); font-size: 0.75rem; display: block; margin-top: 4px;">Amount the customer pays you</small>
+      </label>
+      <label>
+        Your Cost (₱)
+        <input type="number" id="eload-modal-cost" readonly style="background: var(--bg-body); opacity: 0.7;" />
+        <small style="color: var(--text-secondary); font-size: 0.75rem; display: block; margin-top: 4px;">Deducted from wallet</small>
+      </label>
+    </div>
+
+    <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid #10B981; padding: 12px; border-radius: 8px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center;">
+      <span style="font-weight: 600; color: #10B981;">Your Profit</span>
+      <strong id="eload-modal-profit" style="font-size: 1.2rem; color: #10B981;">₱0.00</strong>
+    </div>
+
+    <button type="button" class="btn primary block" id="eload-modal-confirm">✅ Complete Sale & Print Receipt</button>
   </div>
 </div>
 
@@ -2373,6 +2505,7 @@
   })();
 </script>
 <script type="module" src="app.js"></script>
-
+<!-- Hidden container for the YouTube player -->
+<div id="youtube-audio-player" style="position: absolute; width: 0; height: 0; overflow: hidden; opacity: 0; pointer-events: none;"></div>
 </body>
 </html>

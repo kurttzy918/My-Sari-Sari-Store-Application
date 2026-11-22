@@ -9041,3 +9041,68 @@ html[data-theme="light"] .bottom-nav::-webkit-scrollbar-thumb {
 html[data-theme="light"] .bottom-nav::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.25);
 }
+/* =========================================================
+   HISTORY PAGE — Export bar + summary (additive only)
+   ========================================================= */
+.history-export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  background: var(--card-bg, rgba(255,255,255,0.04));
+  border: 1px solid var(--border-color, rgba(255,255,255,0.08));
+}
+.history-export-left,
+.history-export-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.history-export-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary, #94a3b8);
+}
+.history-export-bar .so-month-select {
+  min-width: 180px;
+}
+
+.history-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.hs-tile {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--card-bg, rgba(255,255,255,0.04));
+  border: 1px solid var(--border-color, rgba(255,255,255,0.08));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hs-tile.highlight {
+  border-color: var(--accent, #FF9900);
+  box-shadow: 0 0 0 1px var(--accent, #FF9900) inset;
+}
+.hs-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary, #94a3b8);
+  font-weight: 600;
+}
+.hs-value {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--text-primary, #f1f5f9);
+}
+.hs-tile.highlight .hs-value {
+  color: var(--accent, #FF9900);
+}

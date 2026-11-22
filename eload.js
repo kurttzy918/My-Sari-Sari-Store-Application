@@ -13,7 +13,7 @@ import {
 } from "./utils.js";
 
 /* =========================================================
-   DEFAULT NETWORKS  (serviceFee % replaces discount)
+   DEFAULT NETWORKS
    ========================================================= */
 const DEFAULT_NETWORKS = [
   { id: "smart",  name: "Smart",  emoji: "📶", color: "#E60000", serviceFee: 4 },
@@ -31,7 +31,7 @@ const NETWORKS_KEY = (ws) => `eloadNetworks:${ws}`;
 const WALLET_KEY   = (ws) => `eloadWallet:${ws}`;
 
 /* =========================================================
-   NETWORK CONFIG  (with backward compatibility)
+   NETWORK CONFIG
    ========================================================= */
 function loadNetworks() {
   const ws = myWorkspace(); if (!ws) return DEFAULT_NETWORKS.slice();
@@ -43,7 +43,6 @@ function loadNetworks() {
       return DEFAULT_NETWORKS.map(def => {
         const saved = parsed.find(p => p.id === def.id);
         if (!saved) return def;
-        // Support legacy "discount" key from old installs
         const fee = saved.serviceFee ?? saved.discount ?? def.serviceFee;
         return { ...def, serviceFee: Number(fee) || def.serviceFee };
       });
@@ -72,9 +71,9 @@ function loadWallet() {
     if (raw) {
       const p = JSON.parse(raw);
       return {
-        balance:           Number(p.balance) || 0,
-        lastTopUp:         Number(p.lastTopUp) || 0,
-        lastTopUpAmount:   Number(p.lastTopUpAmount) || 0
+        balance: Number(p.balance) || 0,
+        lastTopUp: Number(p.lastTopUp) || 0,
+        lastTopUpAmount: Number(p.lastTopUpAmount) || 0
       };
     }
   } catch {}
@@ -124,7 +123,7 @@ function prettyPhone(s) {
 }
 
 /* =========================================================
-   COST / PROFIT — serviceFee replaces discount
+   COST / PROFIT
    ========================================================= */
 function getNetwork(id) {
   return loadNetworks().find(n => n.id === id) || DEFAULT_NETWORKS[0];
@@ -215,7 +214,6 @@ function updateSellPreview() {
   if (!hasNet || !hasAmount) {
     preview.innerHTML = `<div class="eload-preview-empty">Select network & amount to see the breakdown</div>`;
     sellBtn.disabled = true;
-    updateSellHint();
     return;
   }
 
@@ -234,10 +232,6 @@ function updateSellPreview() {
         <span>Face Value</span>
         <strong>${fmtMoney(_sel.amount)}</strong>
       </div>
-      <div class="eload-preview-row">
-      <span>Service Fee</span>
-    <strong class="eload-cost">+ ${fmtMoney(_sel.amount - cost)}</strong>
-      </div>
       <div class="eload-preview-divider"></div>
       <div class="eload-preview-row highlight">
         <span>Your Cost</span>
@@ -254,36 +248,13 @@ function updateSellPreview() {
           ${fmtMoney(walletAfter)}${walletOK ? "" : " ⚠️"}
         </strong>
       </div>
-      ${phone ? `
-        <div class="eload-preview-row">
-          <span>Phone</span>
-          <strong class="${phoneOK ? "eload-ok" : "eload-warn"} mono">
-            ${esc(phone)}${phoneOK ? "" : " ⚠️ invalid"}
-          </strong>
-        </div>` : ""}
     </div>
   `;
 
   sellBtn.disabled = !phoneOK || !walletOK;
   if (!phoneOK)        sellBtn.textContent = "📱 Enter a valid number";
   else if (!walletOK)  sellBtn.textContent = "💼 Not enough wallet balance";
-  else                 sellBtn.textContent = `💰 Sell ₱${fmtInt(_sel.amount)} Load`;
-
-  updateSellHint();
-}
-
-function updateSellHint() {
-  const hint = $("eload-sell-hint");
-  if (!hint) return;
-  const hasNet = !!_sel.networkId;
-  const hasAmount = _sel.amount > 0;
-  const phone = normalizePhone(valOf($("eload-phone")));
-  const phoneOK = isValidPhPhone(phone);
-
-  if (!hasNet)         hint.textContent = "Step 1: pick a network";
-  else if (!hasAmount) hint.textContent = "Step 2: pick an amount";
-  else if (!phoneOK)   hint.textContent = "Step 3: enter customer number";
-  else                 hint.textContent = "Ready to sell ✓";
+  else                 sellBtn.textContent = `💰 Checkout ₱${fmtInt(_sel.amount)} Load`;
 }
 
 /* =========================================================
@@ -300,12 +271,8 @@ function renderNetworkSettings() {
         <span class="eload-net-setting-name">${esc(n.name)}</span>
       </div>
       <div class="eload-net-setting-input">
-        <input type="number"
-               min="0" max="30" step="0.1"
-               value="${Number(n.serviceFee).toFixed(1)}"
-               data-net-id="${n.id}"
-               class="eload-net-disc-input"
-               aria-label="${esc(n.name)} service fee %" />
+        <input type="number" min="0" max="30" step="0.1" value="${Number(n.serviceFee).toFixed(1)}"
+               data-net-id="${n.id}" class="eload-net-disc-input" aria-label="${esc(n.name)} service fee %" />
         <span class="eload-net-pct">%</span>
       </div>
     </div>
@@ -348,10 +315,7 @@ function renderWalletUI() {
     if (!w.lastTopUp) meta.textContent = "No top-ups yet";
     else {
       const ago = Math.floor((Date.now() - w.lastTopUp) / 60000);
-      const when = ago < 1 ? "just now"
-                 : ago < 60 ? `${ago}m ago`
-                 : ago < 1440 ? `${Math.floor(ago/60)}h ago`
-                 : `${Math.floor(ago/1440)}d ago`;
+      const when = ago < 1 ? "just now" : ago < 60 ? `${ago}m ago` : ago < 1440 ? `${Math.floor(ago/60)}h ago` : `${Math.floor(ago/1440)}d ago`;
       meta.textContent = `Last top-up: ${fmtMoney(w.lastTopUpAmount)} · ${when}`;
     }
   }
@@ -402,29 +366,66 @@ function renderEloadSummary() {
 }
 
 /* =========================================================
-   SELL LOAD
+   CHECKOUT MODAL LOGIC
    ========================================================= */
-async function handleSellLoad() {
-  const wsId = myWorkspace();
-  if (!wsId) { showToast("Workspace not ready ❌"); return; }
-
+function openEloadCheckout() {
   const phone = normalizePhone(valOf($("eload-phone")));
-  if (!isValidPhPhone(phone)) {
-    playErrorSound(); showToast("Enter a valid PH number (09XXXXXXXXX) ❌"); return;
+  if (!_sel.networkId || !_sel.amount) return;
+  if (!isValidPhPhone(phone)) { playErrorSound(); showToast("Invalid phone number ❌"); return; }
+
+  const { cost, network } = computeCostProfit(_sel.networkId, _sel.amount);
+  
+  // Fill modal data
+  document.getElementById("eload-modal-summary").textContent = `${network.name} - ₱${_sel.amount}`;
+  document.getElementById("eload-modal-phone").textContent = prettyPhone(phone);
+  document.getElementById("eload-modal-customer").value = valOf($("eload-customer")) || "";
+  
+  // Default charge amount is the face value
+  document.getElementById("eload-modal-charge").value = _sel.amount;
+  document.getElementById("eload-modal-cost").value = cost.toFixed(2);
+  
+  updateModalProfit();
+
+  // Show modal
+  document.getElementById("eload-checkout-modal").classList.remove("hidden");
+}
+
+function updateModalProfit() {
+  const cost = Number(document.getElementById("eload-modal-cost").value) || 0;
+  const charge = Number(document.getElementById("eload-modal-charge").value) || 0;
+  const profit = charge - cost;
+  
+  const profitEl = document.getElementById("eload-modal-profit");
+  profitEl.textContent = fmtMoney(profit);
+  if (profit < 0) {
+    profitEl.style.color = "#EF4444";
+  } else {
+    profitEl.style.color = "#10B981";
   }
-  if (!_sel.networkId || !_sel.amount) {
-    playErrorSound(); showToast("Select network and amount ❌"); return;
+}
+
+async function confirmEloadSale() {
+  const wsId = myWorkspace();
+  const phone = normalizePhone(valOf($("eload-phone")));
+  const customerName = document.getElementById("eload-modal-customer").value.trim();
+  
+  const cost = Number(document.getElementById("eload-modal-cost").value) || 0;
+  const charge = Number(document.getElementById("eload-modal-charge").value) || 0;
+  const profit = charge - cost;
+
+  if (charge < cost) {
+    playErrorSound(); showToast("Charge amount cannot be less than cost ❌"); return;
   }
 
-  const { cost, profit, feePct, network } = computeCostProfit(_sel.networkId, _sel.amount);
   const wallet = loadWallet();
   if (wallet.balance < cost) {
     playErrorSound(); showToast(`Not enough wallet balance. Need ${fmtMoney(cost)} ❌`); return;
   }
 
-  const customerName = valOf($("eload-customer")).trim();
+  const network = getNetwork(_sel.networkId);
   const receiptNum = `LD-${Date.now().toString(36).toUpperCase().slice(-7)}`;
-  const btn = $("eload-sell-btn"); if (btn) btn.disabled = true;
+  const btn = document.getElementById("eload-modal-confirm"); 
+  if (btn) btn.disabled = true;
 
   try {
     await addDoc(collection(db, "eload_transactions"), {
@@ -433,9 +434,10 @@ async function handleSellLoad() {
       networkId: network.id,
       phone,
       amount: _sel.amount,
+      chargeAmount: charge, // Saving the custom charge
       cost,
       profit,
-      serviceFee: feePct,
+      serviceFee: network.serviceFee,
       customerName: customerName || null,
       receiptNum,
       createdAt: serverTimestamp(),
@@ -448,10 +450,26 @@ async function handleSellLoad() {
     playSuccessSound();
     showToast(`Sold ₱${fmtInt(_sel.amount)} ${network.name} · +${fmtMoney(profit)} ✅`);
 
-    showSaleConfirmation({
-      network, phone, amount: _sel.amount, cost, profit, customerName, receiptNum, feePct
-    });
+    document.getElementById("eload-checkout-modal").classList.add("hidden");
 
+    // Show receipt
+    printHTML(`
+      <h1>E-Load Receipt</h1>
+      <div class="meta">${esc(getStoreDisplayName())} · ${new Date().toLocaleString()}</div>
+      <table>
+        <tr><th style="width:180px">Receipt #</th><td>${esc(receiptNum)}</td></tr>
+        <tr><th>Network</th><td>${esc(network.name)}</td></tr>
+        <tr><th>Number</th><td>${esc(phone)}</td></tr>
+        <tr><th>Load Amount</th><td><strong>${fmtMoney(_sel.amount)}</strong></td></tr>
+        ${customerName ? `<tr><th>Customer</th><td>${esc(customerName)}</td></tr>` : ""}
+        <tr><th>Total Charge</th><td><strong>${fmtMoney(charge)}</strong></td></tr>
+      </table>
+      <p style="margin-top:18px;text-align:center;font-size:12px;color:#666;">
+        Load has been sent. Thank you!
+      </p>
+    `, "E-Load Receipt");
+
+    // Reset selections
     _sel.amount = 0; _sel.customMode = false;
     if ($("eload-phone")) $("eload-phone").value = "";
     if ($("eload-customer")) $("eload-customer").value = "";
@@ -459,55 +477,12 @@ async function handleSellLoad() {
     $("eload-custom-row")?.classList.add("hidden");
     renderAmountGrid();
     updateSellPreview();
+
   } catch (err) {
     playErrorSound(); showToast(`Failed: ${err.code || err.message} ❌`);
   } finally {
     if (btn) btn.disabled = false;
   }
-}
-
-/* =========================================================
-   CONFIRMATION
-   ========================================================= */
-function showSaleConfirmation(data) {
-  const preview = $("eload-preview");
-  if (!preview) return;
-
-  preview.innerHTML = `
-    <div class="eload-confirm">
-      <div class="eload-confirm-head">
-        <span class="eload-confirm-icon">✅</span>
-        <span>Load sent successfully</span>
-      </div>
-      <div class="eload-confirm-row"><span>Network</span><strong style="color:${data.network.color}">${esc(data.network.name)}</strong></div>
-      <div class="eload-confirm-row"><span>Number</span><strong class="mono">${esc(prettyPhone(data.phone))}</strong></div>
-      <div class="eload-confirm-row"><span>Amount</span><strong>${fmtMoney(data.amount)}</strong></div>
-      <div class="eload-confirm-row"><span>Service Fee</span><strong class="eload-ok">${data.feePct}%</strong></div>
-      <div class="eload-confirm-row"><span>Profit</span><strong class="eload-ok">+${fmtMoney(data.profit)}</strong></div>
-      <div class="eload-confirm-row"><span>Receipt</span><strong class="mono">${esc(data.receiptNum)}</strong></div>
-      <button type="button" class="btn ghost sm eload-confirm-print" id="eload-print-slip">🖨️ Print slip</button>
-    </div>
-  `;
-  $("eload-print-slip")?.addEventListener("click", () => printEloadSlipFromData(data));
-}
-
-function printEloadSlipFromData(d) {
-  printHTML(`
-    <h1>E-Load Slip</h1>
-    <div class="meta">${esc(getStoreDisplayName())} · ${new Date().toLocaleString()}</div>
-    <table>
-      <tr><th style="width:180px">Receipt #</th><td>${esc(d.receiptNum)}</td></tr>
-      <tr><th>Network</th><td>${esc(d.network.name)}</td></tr>
-      <tr><th>Number</th><td>${esc(d.phone)}</td></tr>
-      <tr><th>Amount</th><td><strong>${fmtMoney(d.amount)}</strong></td></tr>
-      ${d.customerName ? `<tr><th>Customer</th><td>${esc(d.customerName)}</td></tr>` : ""}
-      <tr><th>Service Fee</th><td>${fmtMoney(d.amount - d.cost)}</td></tr>
-      <tr><th>Profit</th><td>${fmtMoney(d.profit)}</td></tr>
-    </table>
-    <p style="margin-top:18px;text-align:center;font-size:12px;color:#666;">
-      Load has been sent. Please keep this slip for reference.
-    </p>
-  `, "E-Load");
 }
 
 /* =========================================================
@@ -571,6 +546,8 @@ function renderEloadList() {
     const net = loadNetworks().find(n => n.id === t.networkId || n.name === t.network);
     const color = net?.color || "var(--brand)";
     const initial = (t.network || "?").charAt(0).toUpperCase();
+    // Show charge amount if it exists, otherwise fallback to amount
+    const displayAmount = t.chargeAmount || t.amount; 
     return `
       <div class="eload-row">
         <div class="eload-row-icon" style="background:${color}">${esc(initial)}</div>
@@ -585,7 +562,7 @@ function renderEloadList() {
           </div>
         </div>
         <div class="eload-row-amounts">
-          <div class="eload-row-amt">${fmtMoney(t.amount)}</div>
+          <div class="eload-row-amt">${fmtMoney(displayAmount)}</div>
           <div class="eload-row-profit">+${fmtMoney(t.profit)}</div>
         </div>
         <div class="eload-row-actions">
@@ -613,18 +590,17 @@ export function renderEloadPage() {
 export function printEload(id) {
   const t = state.eloadTransactions.find(x => x.id === id);
   if (!t) { showToast("Transaction not found ❌"); return; }
+  const displayAmount = t.chargeAmount || t.amount;
   printHTML(`
-    <h1>E-Load Slip</h1>
+    <h1>E-Load Receipt</h1>
     <div class="meta">${esc(getStoreDisplayName())} · ${new Date().toLocaleString()}</div>
     <table>
       <tr><th style="width:180px">Receipt #</th><td>${esc(t.receiptNum || "—")}</td></tr>
       <tr><th>Network</th><td>${esc(t.network || "—")}</td></tr>
       <tr><th>Number</th><td>${esc(t.phone || "—")}</td></tr>
-      <tr><th>Amount</th><td><strong>${fmtMoney(t.amount)}</strong></td></tr>
+      <tr><th>Load Amount</th><td>${fmtMoney(t.amount)}</td></tr>
       ${t.customerName ? `<tr><th>Customer</th><td>${esc(t.customerName)}</td></tr>` : ""}
-      <tr><th>Service Fee</th><td>${fmtMoney(Number(t.amount) - Number(t.cost))}</td></tr>
-      <tr><th>Cost</th><td>${fmtMoney(t.cost)}</td></tr>
-      <tr><th>Profit</th><td>${fmtMoney(t.profit)}</td></tr>
+      <tr><th>Total Charge</th><td><strong>${fmtMoney(displayAmount)}</strong></td></tr>
       <tr><th>Date</th><td>${esc(t.createdAt?.toDate?.().toLocaleString() || "—")}</td></tr>
     </table>
   `, "E-Load");
@@ -655,10 +631,10 @@ export function exportEloadExcel() {
     Network: t.network || "",
     Phone: t.phone || "",
     Customer: t.customerName || "",
-    "Amount (₱)": Number((Number(t.amount) || 0).toFixed(2)),
+    "Face Value (₱)": Number((Number(t.amount) || 0).toFixed(2)),
+    "Charge (₱)": Number((Number(t.chargeAmount || t.amount) || 0).toFixed(2)),
     "Cost (₱)":   Number((Number(t.cost) || 0).toFixed(2)),
-    "Profit (₱)": Number((Number(t.profit) || 0).toFixed(2)),
-    "Service Fee (%)": Number(t.serviceFee || 0)
+    "Profit (₱)": Number((Number(t.profit) || 0).toFixed(2))
   }));
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
@@ -677,12 +653,12 @@ export function exportEloadPDF() {
   doc.setFontSize(10); doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 24);
   doc.autoTable({
     startY: 30,
-    head: [["Date", "Network", "Phone", "Amount", "Cost", "Profit"]],
+    head: [["Date", "Network", "Phone", "Charge", "Cost", "Profit"]],
     body: list.map(t => [
       t.createdAt?.toDate?.().toLocaleString() ?? "-",
       t.network || "-",
       t.phone || "-",
-      fmtMoney(t.amount, false),
+      fmtMoney(t.chargeAmount || t.amount, false),
       fmtMoney(t.cost || 0, false),
       fmtMoney(t.profit || 0, false)
     ]),
@@ -768,7 +744,15 @@ export function initEload() {
     updateSellPreview();
   });
 
-  $("eload-sell-btn")?.addEventListener("click", handleSellLoad);
+  // Bind the main button to open the checkout modal
+  $("eload-sell-btn")?.addEventListener("click", openEloadCheckout);
+
+  // Modal events
+  document.getElementById("eload-modal-close")?.addEventListener("click", () => {
+    document.getElementById("eload-checkout-modal").classList.add("hidden");
+  });
+  document.getElementById("eload-modal-charge")?.addEventListener("input", updateModalProfit);
+  document.getElementById("eload-modal-confirm")?.addEventListener("click", confirmEloadSale);
 
   $("eload-wallet-topup")?.addEventListener("click", promptWalletTopUp);
   $("eload-wallet-topup-2")?.addEventListener("click", promptWalletTopUp);

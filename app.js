@@ -1,4 +1,5 @@
 /* app.js — Main entry: wires everything together */
+import { populatePosMonthFilter, wirePosExports } from "./reports.js";
 import { state, CONSTANTS, isManager, isCashier, isSuperAdmin as _isSuperAdminRole } from "./state.js";
 import { $, safeRender, showToast, applyTheme } from "./utils.js";
 import { initAuthUI, initAuthHandlers, buildAuthBackground, startAuthBgCarousel, stopAuthBgCarousel, startTextCarousel } from "./auth.js";
@@ -9,7 +10,8 @@ import {
   autoSyncFromFile, startAutoSyncTicker, stopAutoSyncTicker, updateAutoSyncUI
 } from "./inventory.js";
 import {
-  initPOS, startSalesListener, renderPosProducts, renderPosCart, renderSales,
+  initPOS, startSalesListener, renderPosProducts, renderPosCart, 
+  renderSales as originalRenderSales,
   updateChange, startPosMiniCarousels, stopPosMiniCarousels, togglePaymentMode
 } from "./pos.js";
 import {
@@ -568,6 +570,28 @@ function syncSoundToggleUI() {
 })();
 
 /* =========================================================
+   POS FILTER OVERRIDE
+   ========================================================= */
+export function renderSales() {
+  const filterEl = document.getElementById("pos-month-filter");
+  const monthVal = filterEl ? filterEl.value : "";
+
+  if (monthVal) {
+    const originalSales = state.sales;
+    state.sales = originalSales.filter(s => {
+      const d = s.createdAt?.toDate?.();
+      if (!d) return false;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      return key === monthVal;
+    });
+    originalRenderSales();
+    state.sales = originalSales;
+  } else {
+    originalRenderSales();
+  }
+}
+
+/* =========================================================
    NAV
    ========================================================= */
 function wireNav() {
@@ -607,6 +631,8 @@ function wireNav() {
         safeRender(renderCustomerPickerOptions);
         safeRender(togglePaymentMode);
         startPosMiniCarousels();
+        safeRender(populatePosMonthFilter);
+        wirePosExports();
       }
       if (btn.dataset.page === "page-history") {
         safeRender(renderHistory);
@@ -1598,78 +1624,245 @@ window.addEventListener("load", () => {
     console.error("[Leaf Fall] Failed to initialize:", err);
   }
 });
+
 /* =========================================================
-   MODERN FLOATING MUSIC PLAYER LOGIC (UPDATED)
+   YOUTUBE PLAYLIST BACKGROUND MUSIC
    ========================================================= */
-document.addEventListener("DOMContentLoaded", () => {
-  const bgMusic = document.getElementById("bg-music");
+// ⚠️ REPLACE THESE WITH YOUR ACTUAL YOUTUBE CREDENTIALS
+const YOUTUBE_API_KEY = "AIzaSyCmo1x-Agmv7gTxzhaWtvPhL_-IzxjZT-Y"; 
+const YOUTUBE_PLAYLIST_ID = "PLWTAbZ6Hdxj0"; // e.g., "PL1234567890"
+
+let ytPlayer = null;
+let ytPlayerReady = false;
+let ytIsPlaying = false;
+
+// 1. Create hidden container for the YouTube player
+const playerDiv = document.createElement("div");
+playerDiv.id = "youtube-audio-player";
+playerDiv.style.position = "absolute";
+playerDiv.style.width = "0";
+playerDiv.style.height = "0";
+playerDiv.style.overflow = "hidden";
+playerDiv.style.opacity = "0";
+playerDiv.style.pointerEvents = "none";
+document.body.appendChild(playerDiv);
+
+// 2. Load the YouTube IFrame API
+if (!window.YT) {
+  const tag = document.createElement('script');
+  tag.src = "https://www.youtube.com/iframe_api";
+  const firstScriptTag = document.getElementsByTagName('script')[0];
+  firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+}
+
+// 3. Global callback triggered by the YouTube API script
+window.onYouTubeIframeAPIReady = () => {
+  ytPlayer = new YT.Player('youtube-audio-player', {
+    height: '0',
+    width: '0',
+    playerVars: {
+      listType: 'playlist',
+      list: YOUTUBE_PLAYLIST_ID,
+      autoplay: 0, // We handle autoplay manually to bypass browser blocks
+      controls: 0,
+      disablekb: 1,
+      fs: 0,
+      modestbranding: 1,
+      rel: 0,
+      showinfo: 0,
+      iv_load_policy: 3
+    },
+    events: {
+      'onReady': onPlayerReady,
+      'onStateChange': onPlayerStateChange,
+      'onError': onPlayerError,
+      'onAutoplayBlocked': onAutoplayBlocked
+    }
+  });
+};
+
+// 4. Player Event Handlers
+const onPlayerReady = (event) => {
+  ytPlayerReady = true;
+  event.target.setVolume(30); // Set volume to 30%
+  
+  // IMPORTANT: The 'loop' parameter doesn't work on playlists. Must use setLoop()
+  if (event.target.setLoop) {
+    event.target.setLoop(true);
+  }
+  
+  updateMusicUI(false); // Default UI to paused
+};
+
+const onPlayerStateChange = (event) => {
+  // States: -1 (unstarted), 0 (ended), 1 (playing), 2 (paused), 3 (buffering), 5 (cued)
+  if (event.data === YT.PlayerState.PLAYING) {
+    updateMusicUI(true);
+  } else if (event.data === YT.PlayerState.PAUSED || event.data === YT.PlayerState.ENDED) {
+    updateMusicUI(false);
+  }
+};
+
+const onPlayerError = (event) => {
+  console.warn("[YouTube Music] Player error:", event.data);
+  updateMusicUI(false);
+};
+
+const onAutoplayBlocked = () => {
+  console.log("[YouTube Music] Autoplay was blocked by the browser.");
+  updateMusicUI(false);
+};
+
+// 5. UI Update Logic
+const updateMusicUI = (isPlaying) => {
+  ytIsPlaying = isPlaying;
   const musicWidget = document.getElementById("music-widget");
-  const musicBtn = document.getElementById("music-toggle");
   const musicIcon = document.getElementById("music-icon");
   const musicStatus = document.getElementById("music-status");
   
-  if (!bgMusic || !musicBtn || !musicWidget) return;
+  if (!musicWidget) return;
 
-  bgMusic.volume = 0.3; 
+  if (isPlaying) {
+    musicWidget.classList.add("is-playing");
+    if (musicIcon) musicIcon.textContent = "⏸️";
+    if (musicStatus) musicStatus.textContent = "Playing";
+  } else {
+    musicWidget.classList.remove("is-playing");
+    if (musicIcon) musicIcon.textContent = "▶️";
+    if (musicStatus) musicStatus.textContent = "Paused";
+  }
+};
 
-  // 1. Sync the UI with the actual audio state
-  const updateUI = () => {
-    if (bgMusic.paused) {
-      musicWidget.classList.remove("is-playing");
-      musicIcon.textContent = "▶️"; 
-      musicStatus.textContent = "Paused";
-    } else {
-      musicWidget.classList.add("is-playing");
-      musicIcon.textContent = "⏸️"; 
-      musicStatus.textContent = "Playing";
-    }
-  };
+// 6. Wire up the UI Button
+document.addEventListener("DOMContentLoaded", () => {
+  const musicBtn = document.getElementById("music-toggle");
+  if (!musicBtn) return;
 
-  // Listen to the actual audio events to update the UI
-  bgMusic.addEventListener("play", updateUI);
-  bgMusic.addEventListener("pause", updateUI);
-
-  // 2. Pause/Play Button
   musicBtn.addEventListener("click", (e) => {
     e.preventDefault();
-    e.stopPropagation(); 
-    
-    if (bgMusic.paused) {
-      bgMusic.play().catch(err => console.warn("Play failed:", err));
+    e.stopPropagation();
+    if (!ytPlayer || !ytPlayerReady) return;
+
+    if (ytIsPlaying) {
+      ytPlayer.pauseVideo();
     } else {
-      bgMusic.pause();
+      ytPlayer.playVideo();
     }
   });
-
-  // 3. Expose functions to start/stop music globally
-  window.startBackgroundMusic = () => {
-    if (!bgMusic.paused) return; // Already playing
-    
-    const playPromise = bgMusic.play();
-    if (playPromise !== undefined) {
-      playPromise.catch(() => {
-        console.log("[Music] Autoplay blocked. Waiting for user interaction inside app...");
-        // Fallback: Only listen for clicks inside the app-shell, not on the login screen
-        const shell = document.getElementById("app-shell");
-        if (!shell) return;
-        
-        const playOnInteraction = () => {
-          bgMusic.play().catch(() => {});
-          shell.removeEventListener("click", playOnInteraction);
-          shell.removeEventListener("touchstart", playOnInteraction);
-        };
-        
-        shell.addEventListener("click", playOnInteraction, { once: true });
-        shell.addEventListener("touchstart", playOnInteraction, { once: true });
-      });
-    }
-  };
-
-  window.pauseBackgroundMusic = () => {
-    if (bgMusic && !bgMusic.paused) {
-      bgMusic.pause();
-    }
-  };
 });
 
+// 7. Expose Global Start/Stop Functions used in Auth Callbacks
+window.startBackgroundMusic = () => {
+  if (!ytPlayerReady) return;
+  if (ytPlayer.getPlayerState() === YT.PlayerState.PLAYING) return;
+
+  ytPlayer.playVideo();
+  
+  // Fallback for browser Autoplay restrictions
+  setTimeout(() => {
+    if (ytPlayer.getPlayerState() !== YT.PlayerState.PLAYING) {
+      console.log("[YouTube Music] Autoplay blocked. Waiting for click inside app...");
+      const shell = document.getElementById("app-shell");
+      if (!shell) return;
+      
+      const playOnInteraction = () => {
+        if (ytPlayer && ytPlayerReady && ytPlayer.getPlayerState() !== YT.PlayerState.PLAYING) {
+          ytPlayer.playVideo();
+        }
+        shell.removeEventListener("click", playOnInteraction);
+        shell.removeEventListener("touchstart", playOnInteraction);
+      };
+      
+      shell.addEventListener("click", playOnInteraction, { once: true });
+      shell.addEventListener("touchstart", playOnInteraction, { once: true });
+    }
+  }, 1500);
+};
+
+window.pauseBackgroundMusic = () => {
+  if (ytPlayer && ytPlayerReady) {
+    ytPlayer.pauseVideo();
+  }
+};
+/* =========================================================
+   RESTOCK MODAL AUTO-MATH (Cost, Markup, Markdown, Price)
+   ========================================================= */
+
+// 1. Global Math Functions (Triggered by HTML)
+window.calcRestockTotal = function() {
+  const cost = Number(document.getElementById("restock-cost")?.value) || 0;
+  const qty = Number(document.getElementById("restock-qty")?.value) || 0;
+  const totalEl = document.getElementById("restock-total-cost");
+  if (totalEl) {
+    totalEl.innerHTML = `Total Cost for this restock: <span style="color: var(--text-primary);">₱${(cost * qty).toFixed(2)}</span>`;
+  }
+};
+
+window.calcRestockPrice = function() {
+  const cost = Number(document.getElementById("restock-cost")?.value) || 0;
+  const markup = Number(document.getElementById("restock-markup")?.value) || 0;
+  const markdown = Number(document.getElementById("restock-markdown")?.value) || 0;
+  
+  // Calculate Base Price with Markup, then apply Markdown
+  const basePrice = cost * (1 + markup / 100);
+  const finalPrice = basePrice * (1 - markdown / 100);
+  
+  const priceEl = document.getElementById("restock-price");
+  if (priceEl) priceEl.value = finalPrice.toFixed(2);
+  
+  window.calcRestockTotal();
+};
+
+window.calcRestockMarkup = function() {
+  const cost = Number(document.getElementById("restock-cost")?.value) || 0;
+  const price = Number(document.getElementById("restock-price")?.value) || 0;
+  const markup = Number(document.getElementById("restock-markup")?.value) || 0;
+  
+  const basePrice = cost * (1 + markup / 100);
+  
+  // Reverse calculate the Markdown % based on the final price entered
+  if (basePrice > 0) {
+    const markdown = ((basePrice - price) / basePrice) * 100;
+    const markdownEl = document.getElementById("restock-markdown");
+    if (markdownEl) markdownEl.value = markdown.toFixed(1);
+  }
+  
+  window.calcRestockTotal();
+};
+
+// 2. Pre-fill function when Modal opens
+function wireRestockMath() {
+  const modal = document.getElementById("restock-modal");
+  if (!modal) return;
+
+  const observer = new MutationObserver((mutations) => {
+    mutations.forEach((mutation) => {
+      if (mutation.attributeName === "class" && !modal.classList.contains("hidden")) {
+        // Find the current item being restocked
+        const item = state.inventory.find(i => i.id === state.restockItemId);
+        if (item) {
+          document.getElementById("restock-cost").value = item.cost || 0;
+          document.getElementById("restock-price").value = item.price || 0;
+          document.getElementById("restock-qty").value = 10;
+          
+          // Auto-calculate markup % based on current cost & price
+          const cost = Number(item.cost) || 0;
+          const price = Number(item.price) || 0;
+          let markupVal = 0;
+          if (cost > 0) {
+            markupVal = (((price - cost) / cost) * 100).toFixed(1);
+          }
+          
+          document.getElementById("restock-markup").value = markupVal;
+          document.getElementById("restock-markdown").value = 0;
+          
+          // Update total
+          window.calcRestockTotal();
+        }
+      }
+    });
+  });
+  
+  observer.observe(modal, { attributes: true, attributeFilter: ["class"] });
+}
 boot();

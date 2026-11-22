@@ -13,7 +13,7 @@ import {
   roundMoney, findItemByCode, getStoreDisplayName, promptStoreRename
 } from "./utils.js";
 import { renderCustomerPickerOptions } from "./customers.js";
-
+import { getPosFilteredSales } from "./reports.js";
 const { NEW_ARRIVAL_WINDOW_MS } = CONSTANTS;
 
 /* ✅ Bulk-selection state for recent sales */
