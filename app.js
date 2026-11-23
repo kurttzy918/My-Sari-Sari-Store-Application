@@ -10,8 +10,7 @@ import {
   autoSyncFromFile, startAutoSyncTicker, stopAutoSyncTicker, updateAutoSyncUI
 } from "./inventory.js";
 import {
-  initPOS, startSalesListener, renderPosProducts, renderPosCart, 
-  renderSales as originalRenderSales,
+  initPOS, startSalesListener, renderPosProducts, renderPosCart, renderSales,
   updateChange, startPosMiniCarousels, stopPosMiniCarousels, togglePaymentMode
 } from "./pos.js";
 import {
@@ -570,28 +569,6 @@ function syncSoundToggleUI() {
 })();
 
 /* =========================================================
-   POS FILTER OVERRIDE
-   ========================================================= */
-export function renderSales() {
-  const filterEl = document.getElementById("pos-month-filter");
-  const monthVal = filterEl ? filterEl.value : "";
-
-  if (monthVal) {
-    const originalSales = state.sales;
-    state.sales = originalSales.filter(s => {
-      const d = s.createdAt?.toDate?.();
-      if (!d) return false;
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      return key === monthVal;
-    });
-    originalRenderSales();
-    state.sales = originalSales;
-  } else {
-    originalRenderSales();
-  }
-}
-
-/* =========================================================
    NAV
    ========================================================= */
 function wireNav() {
@@ -609,6 +586,7 @@ function wireNav() {
 
       if (btn.dataset.page === "page-dashboard") {
         safeRender(renderDashboardInventory);
+        safeRender(renderLowStockAlerts);
         safeRender(renderCarousel);
         safeRender(renderFastMoving);
         safeRender(renderSlowMoving);
@@ -1524,6 +1502,12 @@ function boot() {
   wireOnlineOffline();
   wireKeyboard();
   registerSW();
+
+  // ✅ ADD THIS: Listen for the dropdown change and re-render the list
+  document.addEventListener('posFilterChanged', () => {
+    renderSales();
+  });
+  
   initAuthHandlers({
     onLoggedOut,
     onPending,
@@ -1784,85 +1768,5 @@ window.pauseBackgroundMusic = () => {
     ytPlayer.pauseVideo();
   }
 };
-/* =========================================================
-   RESTOCK MODAL AUTO-MATH (Cost, Markup, Markdown, Price)
-   ========================================================= */
 
-// 1. Global Math Functions (Triggered by HTML)
-window.calcRestockTotal = function() {
-  const cost = Number(document.getElementById("restock-cost")?.value) || 0;
-  const qty = Number(document.getElementById("restock-qty")?.value) || 0;
-  const totalEl = document.getElementById("restock-total-cost");
-  if (totalEl) {
-    totalEl.innerHTML = `Total Cost for this restock: <span style="color: var(--text-primary);">₱${(cost * qty).toFixed(2)}</span>`;
-  }
-};
-
-window.calcRestockPrice = function() {
-  const cost = Number(document.getElementById("restock-cost")?.value) || 0;
-  const markup = Number(document.getElementById("restock-markup")?.value) || 0;
-  const markdown = Number(document.getElementById("restock-markdown")?.value) || 0;
-  
-  // Calculate Base Price with Markup, then apply Markdown
-  const basePrice = cost * (1 + markup / 100);
-  const finalPrice = basePrice * (1 - markdown / 100);
-  
-  const priceEl = document.getElementById("restock-price");
-  if (priceEl) priceEl.value = finalPrice.toFixed(2);
-  
-  window.calcRestockTotal();
-};
-
-window.calcRestockMarkup = function() {
-  const cost = Number(document.getElementById("restock-cost")?.value) || 0;
-  const price = Number(document.getElementById("restock-price")?.value) || 0;
-  const markup = Number(document.getElementById("restock-markup")?.value) || 0;
-  
-  const basePrice = cost * (1 + markup / 100);
-  
-  // Reverse calculate the Markdown % based on the final price entered
-  if (basePrice > 0) {
-    const markdown = ((basePrice - price) / basePrice) * 100;
-    const markdownEl = document.getElementById("restock-markdown");
-    if (markdownEl) markdownEl.value = markdown.toFixed(1);
-  }
-  
-  window.calcRestockTotal();
-};
-
-// 2. Pre-fill function when Modal opens
-function wireRestockMath() {
-  const modal = document.getElementById("restock-modal");
-  if (!modal) return;
-
-  const observer = new MutationObserver((mutations) => {
-    mutations.forEach((mutation) => {
-      if (mutation.attributeName === "class" && !modal.classList.contains("hidden")) {
-        // Find the current item being restocked
-        const item = state.inventory.find(i => i.id === state.restockItemId);
-        if (item) {
-          document.getElementById("restock-cost").value = item.cost || 0;
-          document.getElementById("restock-price").value = item.price || 0;
-          document.getElementById("restock-qty").value = 10;
-          
-          // Auto-calculate markup % based on current cost & price
-          const cost = Number(item.cost) || 0;
-          const price = Number(item.price) || 0;
-          let markupVal = 0;
-          if (cost > 0) {
-            markupVal = (((price - cost) / cost) * 100).toFixed(1);
-          }
-          
-          document.getElementById("restock-markup").value = markupVal;
-          document.getElementById("restock-markdown").value = 0;
-          
-          // Update total
-          window.calcRestockTotal();
-        }
-      }
-    });
-  });
-  
-  observer.observe(modal, { attributes: true, attributeFilter: ["class"] });
-}
 boot();

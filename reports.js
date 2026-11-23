@@ -677,23 +677,140 @@ function renderCategorySummaryInto(container, list, emptyText) {
   container.innerHTML = entries.map(([cat, v]) => `<div class="cat-sum-card"><div class="cat-sum-name" title="${esc(cat)}">${esc(cat)}</div><div class="cat-sum-total">${fmtMoney(v.total)}</div><div class="cat-sum-meta">${fmtInt(v.count)} sale${v.count !== 1 ? "s" : ""} · ${fmtInt(v.qty)} unit${v.qty !== 1 ? "s" : ""}</div></div>`).join("");
 }
 
+/* =========================================================
+   POS — SALES BY CATEGORY (PAGINATED)
+   ========================================================= */
+let salesCatPage = 1;
+
+function getSalesCatPageSize() {
+  return window.matchMedia("(max-width: 640px)").matches ? 4 : 8;
+}
+
 export function renderSalesCategorySummary() {
-  const container = $("sales-category-summary"); if (!container) return;
-  const map = getSalesByCategory(state.sales); const entries = Object.entries(map).map(([cat, v]) => ({ cat, total: v.total, count: v.count, qty: v.qty, avg: v.count ? v.total / v.count : 0 })).sort((a, b) => b.total - a.total);
-  if (!entries.length) { container.innerHTML = `<div class="cat-sum-card empty">No sales yet — make a sale to see category totals.</div>`; return; }
-  const grandTotal = entries.reduce((s, e) => s + e.total, 0); const maxTotal = entries[0].total || 1;
-  container.innerHTML = entries.map((e, i) => {
-    const share = grandTotal > 0 ? (e.total / grandTotal) * 100 : 0; const barPct = (e.total / maxTotal) * 100; const rank = i + 1;
-    let rankClass = ""; if (i === 0) rankClass = "rank-1"; else if (i === 1) rankClass = "rank-2"; else if (i === 2) rankClass = "rank-3";
-    return `<article class="cat-sum-card"><header class="cat-sum-head"><div class="cat-sum-badge ${rankClass}">${rank}</div><div class="cat-sum-title"><div class="cat-sum-name" title="${esc(e.cat)}">${esc(e.cat)}</div><div class="cat-sum-sub">${share.toFixed(1)}% of sales</div></div></header><div class="cat-sum-amount"><span class="cat-sum-currency">₱</span>${(e.total).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div><div class="cat-sum-progress"><div class="cat-sum-progress-bar" style="width:${barPct}%"></div></div><footer class="cat-sum-foot"><div class="cat-sum-stat"><span class="cat-sum-stat-num">${fmtInt(e.count)}</span><span class="cat-sum-stat-lab">Sale${e.count !== 1 ? "s" : ""}</span></div><div class="cat-sum-stat"><span class="cat-sum-stat-num">${fmtInt(e.qty)}</span><span class="cat-sum-stat-lab">Unit${e.qty !== 1 ? "s" : ""}</span></div><div class="cat-sum-stat"><span class="cat-sum-stat-num">${fmtMoney(e.avg)}</span><span class="cat-sum-stat-lab">Avg Sale</span></div></footer></article>`;
+  const container = $("sales-category-summary");
+  if (!container) return;
+
+  const map = getSalesByCategory(state.sales);
+  const entries = Object.entries(map)
+    .map(([cat, v]) => ({
+      cat,
+      total: v.total,
+      count: v.count,
+      qty: v.qty,
+      avg: v.count ? v.total / v.count : 0
+    }))
+    .sort((a, b) => b.total - a.total);
+
+  if (!entries.length) {
+    salesCatPage = 1;
+    container.innerHTML = `<div class="cat-sum-card empty">No sales yet — make a sale to see category totals.</div>`;
+    renderPaginationBar("sales-category-pagination", 0, 1, 1, () => {});
+    return;
+  }
+
+  const grandTotal = entries.reduce((s, e) => s + e.total, 0);
+  const maxTotal = entries[0].total || 1;
+
+  const pageSize = getSalesCatPageSize();
+  const total = entries.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (salesCatPage > totalPages) salesCatPage = totalPages;
+  if (salesCatPage < 1) salesCatPage = 1;
+  const start = (salesCatPage - 1) * pageSize;
+  const pageEntries = entries.slice(start, start + pageSize);
+
+  container.innerHTML = pageEntries.map((e, i) => {
+    const globalIdx = start + i;
+    const rank = globalIdx + 1;
+    const share = grandTotal > 0 ? (e.total / grandTotal) * 100 : 0;
+    const barPct = (e.total / maxTotal) * 100;
+    let rankClass = "";
+    if (globalIdx === 0) rankClass = "rank-1";
+    else if (globalIdx === 1) rankClass = "rank-2";
+    else if (globalIdx === 2) rankClass = "rank-3";
+
+    return `<article class="cat-sum-card">
+      <header class="cat-sum-head">
+        <div class="cat-sum-badge ${rankClass}">${rank}</div>
+        <div class="cat-sum-title">
+          <div class="cat-sum-name" title="${esc(e.cat)}">${esc(e.cat)}</div>
+          <div class="cat-sum-sub">${share.toFixed(1)}% of sales</div>
+        </div>
+      </header>
+      <div class="cat-sum-amount"><span class="cat-sum-currency">₱</span>${e.total.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+      <div class="cat-sum-progress"><div class="cat-sum-progress-bar" style="width:${barPct}%"></div></div>
+      <footer class="cat-sum-foot">
+        <div class="cat-sum-stat"><span class="cat-sum-stat-num">${fmtInt(e.count)}</span><span class="cat-sum-stat-lab">Sale${e.count !== 1 ? "s" : ""}</span></div>
+        <div class="cat-sum-stat"><span class="cat-sum-stat-num">${fmtInt(e.qty)}</span><span class="cat-sum-stat-lab">Unit${e.qty !== 1 ? "s" : ""}</span></div>
+        <div class="cat-sum-stat"><span class="cat-sum-stat-num">${fmtMoney(e.avg)}</span><span class="cat-sum-stat-lab">Avg Sale</span></div>
+      </footer>
+    </article>`;
   }).join("");
+
+  renderPaginationBar("sales-category-pagination", total, salesCatPage, pageSize, (newPage) => {
+    salesCatPage = newPage;
+    renderSalesCategorySummary();
+    container.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+}
+
+/* =========================================================
+   HISTORY — CATEGORY SUMMARY (PAGINATED)
+   ========================================================= */
+let historyCatPage = 1;
+
+function getHistoryCatPageSize() {
+  return window.matchMedia("(max-width: 640px)").matches ? 4 : 8;
 }
 
 export function renderHistoryCategorySummary() {
-  let list = state.sales; const range = valOf($("history-filter")) || "all";
-  if (range !== "all") { const now = Date.now(); const dayMs = 24 * 60 * 60 * 1000; let cutoff = 0; if (range === "today") { const t = new Date(); t.setHours(0,0,0,0); cutoff = t.getTime(); } else if (range === "7") cutoff = now - 7 * dayMs; else if (range === "30") cutoff = now - 30 * dayMs; list = list.filter(s => (s.createdAt?.toMillis?.() ?? 0) >= cutoff); }
-  const catFilter = valOf($("history-cat-filter")); if (catFilter) list = list.filter(s => (s.category || "Uncategorized") === catFilter);
-  renderCategorySummaryInto($("history-category-summary"), list, "No sales in this range.");
+  const container = $("history-category-summary");
+  if (!container) return;
+
+  let list = state.sales;
+  const range = valOf($("history-filter")) || "all";
+  if (range !== "all") {
+    const now = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    let cutoff = 0;
+    if (range === "today") { const t = new Date(); t.setHours(0, 0, 0, 0); cutoff = t.getTime(); }
+    else if (range === "7") cutoff = now - 7 * dayMs;
+    else if (range === "30") cutoff = now - 30 * dayMs;
+    list = list.filter(s => (s.createdAt?.toMillis?.() ?? 0) >= cutoff);
+  }
+  const catFilter = valOf($("history-cat-filter"));
+  if (catFilter) list = list.filter(s => (s.category || "Uncategorized") === catFilter);
+
+  const map = getSalesByCategory(list);
+  const entries = Object.entries(map).sort((a, b) => b[1].total - a[1].total);
+
+  if (!entries.length) {
+    historyCatPage = 1;
+    container.innerHTML = `<div class="cat-sum-card empty">No sales in this range.</div>`;
+    renderPaginationBar("history-category-pagination", 0, 1, 1, () => {});
+    return;
+  }
+
+  const pageSize = getHistoryCatPageSize();
+  const total = entries.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (historyCatPage > totalPages) historyCatPage = totalPages;
+  if (historyCatPage < 1) historyCatPage = 1;
+  const start = (historyCatPage - 1) * pageSize;
+  const pageEntries = entries.slice(start, start + pageSize);
+
+  container.innerHTML = pageEntries.map(([cat, v]) => `
+    <div class="cat-sum-card">
+      <div class="cat-sum-name" title="${esc(cat)}">${esc(cat)}</div>
+      <div class="cat-sum-total">${fmtMoney(v.total)}</div>
+      <div class="cat-sum-meta">${fmtInt(v.count)} sale${v.count !== 1 ? "s" : ""} · ${fmtInt(v.qty)} unit${v.qty !== 1 ? "s" : ""}</div>
+    </div>`).join("");
+
+  renderPaginationBar("history-category-pagination", total, historyCatPage, pageSize, (newPage) => {
+    historyCatPage = newPage;
+    renderHistoryCategorySummary();
+    container.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
 }
 
 /* =========================================================
@@ -942,14 +1059,14 @@ export function wirePosExports() {
     sel.dataset.wired = "1";
     sel.addEventListener("change", () => {
       sessionStorage.setItem("kurt_pos_month", sel.value);
-      if (typeof renderSales === "function") renderSales(); 
+      // ✅ Dispatch custom event to trigger the filter in app.js
+      document.dispatchEvent(new Event('posFilterChanged'));
     });
   }
 
   const exBtn = $("export-sales-excel");
   if (exBtn && !exBtn.dataset.wired) {
     exBtn.dataset.wired = "1";
-    // Replace existing listener that might override it
     exBtn.removeEventListener("click", exportSalesToExcel);
     exBtn.addEventListener("click", exportPosToExcel);
   }

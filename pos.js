@@ -920,12 +920,13 @@ export async function deleteSaleIds(saleIds, opts = {}) {
 export function renderSales() {
   const list = $("sales-list");
   if (!list) return;
+  const salesData = getPosFilteredSales();
 
   /* ---------- Category filter (dynamic) ---------- */
   const catSel = $("recent-sales-cat");
   if (catSel) {
     const cats = new Set();
-    state.sales.forEach(s => { if (s.category) cats.add(s.category); });
+    salesData.forEach(s => { if (s.category) cats.add(s.category); });
     const sorted = [...cats].sort();
     const cur = catSel.value;
     const sig = sorted.join("|");
@@ -937,7 +938,7 @@ export function renderSales() {
     }
   }
 
-  if (!state.sales.length) {
+  if (!salesData.length) {
     list.innerHTML = `<div class="empty-state"><p>🛒 No sales recorded yet.</p></div>`;
     const pag = $("sales-pagination");
     if (pag) pag.innerHTML = "";
@@ -950,7 +951,7 @@ export function renderSales() {
 
   /* ---------- Group sales by receipt ---------- */
   const groups = new Map();
-  state.sales.forEach(s => {
+  salesData.forEach(s => {
     const key = s.receiptNum || ("LEGACY-" + s.id);
     if (!groups.has(key)) {
       groups.set(key, {
@@ -1333,9 +1334,9 @@ export function startSalesListener(onAfterSalesChange) {
           return tb - ta;
         });
 
+      // Keep the complete workspace sales history; do not truncate older months.
       state.sales = all
-        .filter(s => s.paymentMode !== "credit" || s.paid === true)
-        .slice(0, 500);
+        .filter(s => s.paymentMode !== "credit" || s.paid === true);
 
       state.creditSales = all
         .filter(s => s.paymentMode === "credit" && s.paid !== true);

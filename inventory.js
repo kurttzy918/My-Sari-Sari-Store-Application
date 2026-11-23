@@ -1,7 +1,7 @@
 /* inventory.js — Stock, categories, movements, scanner, photo, Excel import */
 import {
   collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc,
-  serverTimestamp, query, where, writeBatch, increment
+  serverTimestamp, query, where, writeBatch, increment, orderBy, limit
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { db } from "./firebase.js";
 import { state, CONSTANTS } from "./state.js";
@@ -952,34 +952,74 @@ function dashboardPosCardHTML(item, sold) {
 }
 
 export function renderLowStockAlerts() {
-  const list = $("low-stock-list"); if (!list) return;
+  const list = $("low-stock-list");
+  if (!list) return;
   const low = state.inventory.filter(i => i.quantity <= (i.threshold ?? 5));
-  if (!low.length) { list.innerHTML = `<div class="empty-state"><p>✅ All items are well stocked.</p></div>`; return; }
-  list.innerHTML = low.map(item => {
+
+  if (!low.length) {
+    lowStockPage = 1;
+    list.innerHTML = `<div class="empty-state"><p>✅ All items are well stocked.</p></div>`;
+    renderPaginationBar("low-stock-pagination", 0, 1, 1, () => {});
+    return;
+  }
+
+  const pageSize = getLowStockPageSize();
+  const total = low.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (lowStockPage > totalPages) lowStockPage = totalPages;
+  if (lowStockPage < 1) lowStockPage = 1;
+  const start = (lowStockPage - 1) * pageSize;
+  const pageItems = low.slice(start, start + pageSize);
+
+  list.innerHTML = pageItems.map(item => {
     const { percent, level } = stockProgress(item);
     return `
       <div class="item-card low-stock">
         ${productImageHTML(item)}
         <div class="item-body">
           <div class="item-header">
-            <div><div class="item-name">${esc(item.name)}</div><div class="item-sku">SKU: ${esc(item.sku)}</div></div>
+            <div>
+              <div class="item-name">${esc(item.name)}</div>
+              <div class="item-sku">SKU: ${esc(item.sku)}</div>
+            </div>
             <span class="badge low">Low</span>
           </div>
-          <div class="item-meta"><span>📦 ${fmtInt(item.quantity)}</span><span>⚠️ Threshold: ${fmtInt(item.threshold ?? 5)}</span></div>
+          <div class="item-meta">
+            <span>📦 ${fmtInt(item.quantity)}</span>
+            <span>⚠️ Threshold: ${fmtInt(item.threshold ?? 5)}</span>
+          </div>
           <div class="progress-wrap">
             <div class="progress"><div class="progress-bar ${level}" style="width:${percent}%"></div></div>
             <span class="progress-label">${percent.toFixed(0)}%</span>
           </div>
-          <div class="item-actions"><button type="button" class="btn primary" onclick="restockItem('${item.id}')">➕ Restock</button></div>
+          <div class="item-actions">
+            <button type="button" class="btn primary" onclick="restockItem('${item.id}')">➕ Restock</button>
+          </div>
         </div>
       </div>`;
   }).join("");
+
+  renderPaginationBar("low-stock-pagination", total, lowStockPage, pageSize, (newPage) => {
+    lowStockPage = newPage;
+    renderLowStockAlerts();
+    list.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+}
+
+/* =========================================================
+   EXPIRING SOON — PAGINATED
+   ========================================================= */
+let expiringPage = 1;
+
+function getExpiringPageSize() {
+  return window.matchMedia("(max-width: 640px)").matches ? 5 : 10;
 }
 
 export function renderExpiring() {
   const expiring = state.inventory
     .filter(i => { const e = expiryStatus(i.expiry); return e.level === "expiring" || e.level === "expired"; })
     .sort((a, b) => (daysUntilExpiry(a.expiry) ?? 999) - (daysUntilExpiry(b.expiry) ?? 999));
+
   const banner = $("expiry-banner"), bannerText = $("expiry-banner-text");
   if (banner && bannerText) {
     if (expiring.length) {
@@ -990,9 +1030,26 @@ export function renderExpiring() {
         : `${expiring.length} item(s) expiring within ${CONSTANTS.EXPIRY_WARNING_DAYS} days.`;
     } else banner.classList.add("hidden");
   }
-  const list = $("expiring-list"); if (!list) return;
-  if (!expiring.length) { list.innerHTML = `<div class="empty-state"><p>✅ No items expiring soon.</p></div>`; return; }
-  list.innerHTML = expiring.map(item => {
+
+  const list = $("expiring-list");
+  if (!list) return;
+
+  if (!expiring.length) {
+    expiringPage = 1;
+    list.innerHTML = `<div class="empty-state"><p>✅ No items expiring soon.</p></div>`;
+    renderPaginationBar("expiring-pagination", 0, 1, 1, () => {});
+    return;
+  }
+
+  const pageSize = getExpiringPageSize();
+  const total = expiring.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (expiringPage > totalPages) expiringPage = totalPages;
+  if (expiringPage < 1) expiringPage = 1;
+  const start = (expiringPage - 1) * pageSize;
+  const pageItems = expiring.slice(start, start + pageSize);
+
+  list.innerHTML = pageItems.map(item => {
     const exp = expiryStatus(item.expiry);
     const cls = exp.level === "expired" ? "expired" : "expiring";
     return `
@@ -1008,6 +1065,12 @@ export function renderExpiring() {
         </div>
       </div>`;
   }).join("");
+
+  renderPaginationBar("expiring-pagination", total, expiringPage, pageSize, (newPage) => {
+    expiringPage = newPage;
+    renderExpiring();
+    list.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
 }
 
 /* =========================================================
