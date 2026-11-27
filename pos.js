@@ -14,10 +14,12 @@ import {
 } from "./utils.js";
 import { renderCustomerPickerOptions } from "./customers.js";
 import { getPosFilteredSales } from "./reports.js";
+import { isBluetoothPrintSupported, printReceiptBluetooth, pairPrinter } from "./bt-printer.js";
 const { NEW_ARRIVAL_WINDOW_MS } = CONSTANTS;
 
 /* ✅ Bulk-selection state for recent sales */
 const selectedSaleReceipts = new Set();
+let lastReceipt = null;
 let salesPage = 1;
 const SALES_PAGE_SIZE = 6;
 
@@ -761,6 +763,7 @@ async function handleCheckout() {
    RECEIPT MODAL
    ========================================================= */
 export function showReceipt(data, groupInfo) {
+  lastReceipt = data;
   const content = $("receipt-content"); if (!content) return;
   const d = data.date;
   const dateStr = d.toLocaleString(undefined, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -1258,6 +1261,38 @@ function wireSalesBulkUI() {
   }
 }
 
+async function printLastReceipt() {
+  const useBt = isBluetoothPrintSupported() && localStorage.getItem("btPrint") === "1";
+  if (!lastReceipt || !useBt) { window.print(); return; }
+  try {
+    await printReceiptBluetooth(lastReceipt, {
+      width: 32,                       // change to 48 for 80mm paper
+      storeName: getStoreDisplayName(),
+      tagline: CONSTANTS.STORE_TAGLINE
+    });
+    showToast("Sent to Bluetooth printer 🖨️");
+  } catch (err) {
+    console.warn("[bt print]", err);
+    showToast("Bluetooth print failed — using browser print ⚠️");
+    window.print();
+  }
+}
+
+async function onPairBluetooth() {
+  if (!isBluetoothPrintSupported()) {
+    showToast("Bluetooth printing needs Chrome or Edge on HTTPS ⚠️");
+    return;
+  }
+  try {
+    const name = await pairPrinter();
+    localStorage.setItem("btPrint", "1");
+    showToast(`Connected to ${name} ✅`);
+  } catch (err) {
+    console.warn("[bt pair]", err);
+    showToast("Bluetooth pairing cancelled or failed ❌");
+  }
+}
+
 /* =========================================================
    INIT + LISTENERS
    ========================================================= */
@@ -1281,7 +1316,8 @@ export function initPOS() {
     posProductsPage = 1;
     renderPosProducts();
   });
-  $("print-receipt-btn")?.addEventListener("click", () => window.print());
+  $("print-receipt-btn")?.addEventListener("click", printLastReceipt);
+  $("bt-pair-btn")?.addEventListener("click", onPairBluetooth);
   $("close-receipt-btn")?.addEventListener("click", () => {
     $("receipt-modal")?.classList.add("hidden");
     state.currentReceiptGroup = null;

@@ -1610,163 +1610,225 @@ window.addEventListener("load", () => {
 });
 
 /* =========================================================
-   YOUTUBE PLAYLIST BACKGROUND MUSIC
+   YOUTUBE PLAYLIST BACKGROUND MUSIC — Data API + auto-advance
    ========================================================= */
-// ⚠️ REPLACE THESE WITH YOUR ACTUAL YOUTUBE CREDENTIALS
-const YOUTUBE_API_KEY = "AIzaSyCmo1x-Agmv7gTxzhaWtvPhL_-IzxjZT-Y"; 
-const YOUTUBE_PLAYLIST_ID = "PLWTAbZ6Hdxj0"; // e.g., "PL1234567890"
+const YOUTUBE_API_KEY = "AIzaSyCmo1x-Agmv7gTxzhaWtvPhL_-IzxjZT-Y";
+const YOUTUBE_PLAYLIST_ID = "PLWTAbZ6Hdxj0"; // verify the full ID
+const MUSIC_VOLUME = 30;
+const MUSIC_SHUFFLE = false;
 
-let ytPlayer = null;
-let ytPlayerReady = false;
-let ytIsPlaying = false;
+const music = {
+  player: null,
+  ready: false,
+  playing: false,
+  wantPlay: false,
+  tracks: null,        // [{ id, title }] once fetched
+  loading: null,       // in-flight fetch promise
+  order: [],           // play order (indexes into tracks)
+  pos: 0,              // current position within order
+  skipped: new Set(),  // track indexes that failed to play
+  fallbackMode: false  // true → use YouTube's native playlist instead
+};
 
-// 1. Create hidden container for the YouTube player
-const playerDiv = document.createElement("div");
-playerDiv.id = "youtube-audio-player";
-playerDiv.style.position = "absolute";
-playerDiv.style.width = "0";
-playerDiv.style.height = "0";
-playerDiv.style.overflow = "hidden";
-playerDiv.style.opacity = "0";
-playerDiv.style.pointerEvents = "none";
-document.body.appendChild(playerDiv);
+/* ---------- Data API: fetch every page of the playlist ---------- */
+async function fetchPlaylistTracks() {
+  const out = [];
+  let pageToken = "";
+  do {
+    const url = new URL("https://www.googleapis.com/youtube/v3/playlistItems");
+    url.searchParams.set("part", "snippet,contentDetails");
+    url.searchParams.set("playlistId", YOUTUBE_PLAYLIST_ID);
+    url.searchParams.set("maxResults", "50");
+    url.searchParams.set("key", YOUTUBE_API_KEY);
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
 
-// 2. Load the YouTube IFrame API
-if (!window.YT) {
-  const tag = document.createElement('script');
-  tag.src = "https://www.youtube.com/iframe_api";
-  const firstScriptTag = document.getElementsByTagName('script')[0];
-  firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`YouTube API ${res.status}`);
+    const data = await res.json();
+
+    for (const it of data.items || []) {
+      const id = it.contentDetails?.videoId;
+      const title = it.snippet?.title || "";
+      // Skip deleted/private entries
+      if (id && title !== "Private video" && title !== "Deleted video") {
+        out.push({ id, title });
+      }
+    }
+    pageToken = data.nextPageToken || "";
+  } while (pageToken);
+  return out;
 }
 
-// 3. Global callback triggered by the YouTube API script
+function shuffleInPlace(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function loadTracks() {
+  if (music.tracks) return Promise.resolve(music.tracks);
+  if (!music.loading) {
+    music.loading = fetchPlaylistTracks()
+      .then(tracks => {
+        if (!tracks.length) throw new Error("Playlist is empty");
+        music.tracks = tracks;
+        music.order = tracks.map((_, i) => i);
+        if (MUSIC_SHUFFLE) shuffleInPlace(music.order);
+        return tracks;
+      })
+      .catch(err => {
+        console.warn("[music] Data API unavailable, using native playlist:", err.message);
+        music.fallbackMode = true;
+        music.tracks = [];
+        return [];
+      });
+  }
+  return music.loading;
+}
+
+/* ---------- IFrame player ---------- */
+function ensureYouTubeScript() {
+  if (window.YT?.Player) return;
+  if (document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) return;
+  const tag = document.createElement("script");
+  tag.src = "https://www.youtube.com/iframe_api";
+  document.head.appendChild(tag);
+}
+
 window.onYouTubeIframeAPIReady = () => {
-  ytPlayer = new YT.Player('youtube-audio-player', {
-    height: '0',
-    width: '0',
+  music.player = new YT.Player("youtube-audio-player", {
+    height: "0",
+    width: "0",
     playerVars: {
-      listType: 'playlist',
-      list: YOUTUBE_PLAYLIST_ID,
-      autoplay: 0, // We handle autoplay manually to bypass browser blocks
       controls: 0,
       disablekb: 1,
       fs: 0,
       modestbranding: 1,
       rel: 0,
-      showinfo: 0,
+      playsinline: 1,
       iv_load_policy: 3
     },
     events: {
-      'onReady': onPlayerReady,
-      'onStateChange': onPlayerStateChange,
-      'onError': onPlayerError,
-      'onAutoplayBlocked': onAutoplayBlocked
+      onReady: () => {
+        music.ready = true;
+        music.player.setVolume(MUSIC_VOLUME);
+        beginPlayback();
+      },
+      onStateChange: onMusicState,
+      onError: onMusicError
     }
   });
 };
 
-// 4. Player Event Handlers
-const onPlayerReady = (event) => {
-  ytPlayerReady = true;
-  event.target.setVolume(30); // Set volume to 30%
-  
-  // IMPORTANT: The 'loop' parameter doesn't work on playlists. Must use setLoop()
-  if (event.target.setLoop) {
-    event.target.setLoop(true);
+function onMusicState(e) {
+  const S = YT.PlayerState;
+  if (e.data === S.PLAYING) setMusicUI(true);
+  else if (e.data === S.PAUSED) setMusicUI(false);
+  else if (e.data === S.ENDED) nextTrack(); // advance when a song finishes
+}
+
+function onMusicError(e) {
+  // 2 = bad ID, 5 = HTML5 error, 100 = removed,
+  // 101/150 = embedding disabled. Skip the track.
+  console.warn("[music] player error", e.data);
+  if (music.fallbackMode) { setMusicUI(false); return; }
+  music.skipped.add(music.order[music.pos]);
+  nextTrack();
+}
+
+function nextTrack() {
+  if (music.fallbackMode || !music.tracks?.length) return;
+  if (music.skipped.size >= music.order.length) {
+    console.warn("[music] no playable tracks left");
+    setMusicUI(false);
+    return;
   }
-  
-  updateMusicUI(false); // Default UI to paused
-};
+  do {
+    music.pos = (music.pos + 1) % music.order.length;
+    if (music.pos === 0 && MUSIC_SHUFFLE) shuffleInPlace(music.order);
+  } while (music.skipped.has(music.order[music.pos]));
+  playCurrent();
+}
 
-const onPlayerStateChange = (event) => {
-  // States: -1 (unstarted), 0 (ended), 1 (playing), 2 (paused), 3 (buffering), 5 (cued)
-  if (event.data === YT.PlayerState.PLAYING) {
-    updateMusicUI(true);
-  } else if (event.data === YT.PlayerState.PAUSED || event.data === YT.PlayerState.ENDED) {
-    updateMusicUI(false);
-  }
-};
+function playCurrent() {
+  const track = music.tracks?.[music.order[music.pos]];
+  if (!music.player || !music.ready || !track) return;
+  music.player.loadVideoById({ videoId: track.id, startSeconds: 0 });
+  const status = document.getElementById("music-status");
+  if (status) status.title = track.title;
+}
 
-const onPlayerError = (event) => {
-  console.warn("[YouTube Music] Player error:", event.data);
-  updateMusicUI(false);
-};
+function startNativePlaylist() {
+  const p = music.player;
+  p.loadPlaylist({ listType: "playlist", list: YOUTUBE_PLAYLIST_ID, index: 0, startSeconds: 0 });
+  p.setLoop(true);
+  p.setShuffle(MUSIC_SHUFFLE);
+}
 
-const onAutoplayBlocked = () => {
-  console.log("[YouTube Music] Autoplay was blocked by the browser.");
-  updateMusicUI(false);
-};
+function beginPlayback() {
+  if (!music.player || !music.ready || !music.wantPlay) return;
+  const S = YT.PlayerState;
+  const state = music.player.getPlayerState();
+  if (state === S.PLAYING || state === S.BUFFERING) return;
+  if (state === S.PAUSED) return music.player.playVideo(); // resume same track
+  if (music.fallbackMode) return startNativePlaylist();
+  if (music.tracks?.length) playCurrent();
+}
 
-// 5. UI Update Logic
-const updateMusicUI = (isPlaying) => {
-  ytIsPlaying = isPlaying;
-  const musicWidget = document.getElementById("music-widget");
-  const musicIcon = document.getElementById("music-icon");
-  const musicStatus = document.getElementById("music-status");
-  
-  if (!musicWidget) return;
-
-  if (isPlaying) {
-    musicWidget.classList.add("is-playing");
-    if (musicIcon) musicIcon.textContent = "⏸️";
-    if (musicStatus) musicStatus.textContent = "Playing";
-  } else {
-    musicWidget.classList.remove("is-playing");
-    if (musicIcon) musicIcon.textContent = "▶️";
-    if (musicStatus) musicStatus.textContent = "Paused";
-  }
-};
-
-// 6. Wire up the UI Button
-document.addEventListener("DOMContentLoaded", () => {
-  const musicBtn = document.getElementById("music-toggle");
-  if (!musicBtn) return;
-
-  musicBtn.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!ytPlayer || !ytPlayerReady) return;
-
-    if (ytIsPlaying) {
-      ytPlayer.pauseVideo();
-    } else {
-      ytPlayer.playVideo();
-    }
-  });
-});
-
-// 7. Expose Global Start/Stop Functions used in Auth Callbacks
-window.startBackgroundMusic = () => {
-  if (!ytPlayerReady) return;
-  if (ytPlayer.getPlayerState() === YT.PlayerState.PLAYING) return;
-
-  ytPlayer.playVideo();
-  
-  // Fallback for browser Autoplay restrictions
+/* Browsers may block autoplay. If nothing started, the first click in the app starts it. */
+function scheduleAutoplayFallback() {
   setTimeout(() => {
-    if (ytPlayer.getPlayerState() !== YT.PlayerState.PLAYING) {
-      console.log("[YouTube Music] Autoplay blocked. Waiting for click inside app...");
-      const shell = document.getElementById("app-shell");
-      if (!shell) return;
-      
-      const playOnInteraction = () => {
-        if (ytPlayer && ytPlayerReady && ytPlayer.getPlayerState() !== YT.PlayerState.PLAYING) {
-          ytPlayer.playVideo();
-        }
-        shell.removeEventListener("click", playOnInteraction);
-        shell.removeEventListener("touchstart", playOnInteraction);
-      };
-      
-      shell.addEventListener("click", playOnInteraction, { once: true });
-      shell.addEventListener("touchstart", playOnInteraction, { once: true });
-    }
+    if (!music.player || !music.ready || !music.wantPlay) return;
+    if (music.player.getPlayerState() === YT.PlayerState.PLAYING) return;
+    const shell = document.getElementById("app-shell");
+    if (!shell) return;
+    const kick = () => {
+      beginPlayback();
+      shell.removeEventListener("click", kick);
+      shell.removeEventListener("touchstart", kick);
+    };
+    shell.addEventListener("click", kick);
+    shell.addEventListener("touchstart", kick, { passive: true });
   }, 1500);
+}
+
+function setMusicUI(isPlaying) {
+  music.playing = isPlaying;
+  const widget = document.getElementById("music-widget");
+  const icon = document.getElementById("music-icon");
+  const status = document.getElementById("music-status");
+  if (!widget) return;
+  widget.classList.toggle("is-playing", isPlaying);
+  if (icon) icon.textContent = isPlaying ? "⏸️" : "▶️";
+  if (status) status.textContent = isPlaying ? "Playing" : "Paused";
+}
+
+/* ---------- Public hooks used by auth callbacks ---------- */
+window.startBackgroundMusic = () => {
+  music.wantPlay = true;
+  ensureYouTubeScript();
+  loadTracks().then(beginPlayback);
+  scheduleAutoplayFallback();
 };
 
 window.pauseBackgroundMusic = () => {
-  if (ytPlayer && ytPlayerReady) {
-    ytPlayer.pauseVideo();
-  }
+  music.wantPlay = false;
+  if (music.player && music.ready) music.player.pauseVideo();
 };
+
+/* ---------- Play/pause button ---------- */
+document.addEventListener("DOMContentLoaded", () => {
+  const btn = document.getElementById("music-toggle");
+  if (!btn) return;
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!music.player || !music.ready) return;
+    if (music.playing) window.pauseBackgroundMusic();
+    else window.startBackgroundMusic();
+  });
+});
 
 boot();

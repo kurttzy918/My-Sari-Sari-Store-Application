@@ -104,6 +104,11 @@ function getDiscountedPrice(item) {
 let labelQueue = {};            // { productId: qty }
 let labelsSearchTerm = "";
 let labelsInitialized = false;
+let labelsPage = 1;
+
+function getLabelsPageSize() {
+  return window.matchMedia("(max-width: 640px)").matches ? 8 : 20;
+}
 
 /* =========================================================
    BARCODE SVG
@@ -194,16 +199,27 @@ function renderLabelProductList() {
 
   if (!state.inventory.length) {
     list.innerHTML = `<div class="empty-state"><p>📭 No inventory yet — add items first.</p></div>`;
+    renderLabelsPagination(0, 1);
     updateLabelSummary();
     return;
   }
   if (!filtered.length) {
     list.innerHTML = `<div class="empty-state"><p>🔍 No products match "${esc(term)}".</p></div>`;
+    renderLabelsPagination(0, 1);
     updateLabelSummary();
     return;
   }
 
-  list.innerHTML = filtered.map(item => {
+  /* ---------- Pagination ---------- */
+  const pageSize = getLabelsPageSize();
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (labelsPage > totalPages) labelsPage = totalPages;
+  if (labelsPage < 1) labelsPage = 1;
+  const start = (labelsPage - 1) * pageSize;
+  const pageItems = filtered.slice(start, start + pageSize);
+
+  list.innerHTML = pageItems.map(item => {
     const code = item.barcode || item.sku || "";
     const qty = labelQueue[item.id] || 0;
     const checked = qty > 0;
@@ -281,7 +297,56 @@ function renderLabelProductList() {
     });
   });
 
+  renderLabelsPagination(total, pageSize);
   updateLabelSummary();
+}
+function renderLabelsPagination(total, pageSize) {
+  const el = $("labels-pagination");
+  if (!el) return;
+  if (total <= pageSize) { el.innerHTML = ""; return; }
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = labelsPage;
+  const from = (currentPage - 1) * pageSize + 1;
+  const to = Math.min(total, currentPage * pageSize);
+
+  const btn = (label, page, disabled, active = false) => `
+    <button type="button"
+            class="page-btn ${active ? "active" : ""}"
+            ${disabled ? "disabled" : ""}
+            data-page="${page}">${label}</button>`;
+
+  const pages = [];
+  const maxVisible = 5;
+  let startP = Math.max(1, currentPage - Math.floor(maxVisible / 2));
+  let endP = Math.min(totalPages, startP + maxVisible - 1);
+  if (endP - startP + 1 < maxVisible) startP = Math.max(1, endP - maxVisible + 1);
+  for (let p = startP; p <= endP; p++) pages.push(p);
+
+  el.innerHTML = `
+    <div class="page-info">Showing <strong>${from}–${to}</strong> of <strong>${total}</strong> products</div>
+    <div class="page-controls">
+      ${btn("‹", currentPage - 1, currentPage <= 1)}
+      ${startP > 1 ? btn("1", 1, false, currentPage === 1) : ""}
+      ${startP > 2 ? `<span class="page-ellipsis">…</span>` : ""}
+      ${pages.map(p => btn(p, p, false, p === currentPage)).join("")}
+      ${endP < totalPages - 1 ? `<span class="page-ellipsis">…</span>` : ""}
+      ${endP < totalPages ? btn(totalPages, totalPages, false, currentPage === totalPages) : ""}
+      ${btn("›", currentPage + 1, currentPage >= totalPages)}
+    </div>
+  `;
+
+  el.querySelectorAll(".page-btn[data-page]").forEach(b => {
+    if (b.disabled) return;
+    b.addEventListener("click", () => {
+      const p = Number(b.dataset.page);
+      if (p !== currentPage && p >= 1 && p <= totalPages) {
+        labelsPage = p;
+        renderLabelProductList();
+        $("labels-product-list")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  });
 }
 
 function updateLabelSummary() {
@@ -564,8 +629,9 @@ export function initLabels() {
   /* Inject the new display-options checkboxes */
   injectDisplayOptionsUI();
 
-  $("labels-search")?.addEventListener("input", debounce((e) => {
+    $("labels-search")?.addEventListener("input", debounce((e) => {
     labelsSearchTerm = e.target.value || "";
+    labelsPage = 1;
     renderLabelProductList();
   }, 150));
 
