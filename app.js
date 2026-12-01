@@ -878,6 +878,88 @@ export function startWorkspaceAdminListener() {
   );
 }
 
+/* ---------- Super Admin: live stock-in across all stores ---------- */
+let stockInFirstSnap = true;
+
+export function startStockInMonitor() {
+  if (state.unsubscribers.stockIn) return;
+
+  import("https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js").then(
+    async ({ collectionGroup, onSnapshot, query, where, orderBy, limit }) => {
+      const { db } = await import("./firebase.js");
+
+      state.unsubscribers.stockIn = onSnapshot(
+        query(
+          collectionGroup(db, "movements"),
+          where("type", "==", "in"),
+          orderBy("createdAt", "desc"),
+          limit(200)
+        ),
+        (snap) => {
+          // Toast only for new arrivals, not the initial load
+          if (!stockInFirstSnap) {
+            snap.docChanges().forEach(c => {
+              if (c.type !== "added") return;
+              const d = c.doc.data();
+              showToast(`📦 +${d.qty} ${d.name || "item"} (${wsName(d.workspaceId)})`);
+            });
+          }
+          stockInFirstSnap = false;
+
+          state.stockInFeed = snap.docs.map(d => ({
+            id: d.id, ...d.data({ serverTimestamps: "estimate" })
+          }));
+          state.stockInError = null;
+          safeRender(renderStockInFeed);
+        },
+        (err) => {
+          console.error("[stock-in monitor]", err.code, err.message);
+          state.stockInFeed = [];
+          state.stockInError = err.code || err.message;
+          safeRender(renderStockInFeed);
+        }
+      );
+    }
+  );
+}
+
+function wsName(wsId) {
+  const w = (state.allWorkspaces || []).find(x => x.id === wsId);
+  return w?.name || (wsId || "").slice(0, 8);
+}
+
+function renderStockInFeed() {
+  const list = $("sa-stockin-list");
+  if (!list) return;
+
+  if (state.stockInError) {
+    list.innerHTML = `<div class="empty-state"><p>⚠️ ${escHtml(state.stockInError)}</p></div>`;
+    return;
+  }
+  if (!state.stockInFeed) {
+    list.innerHTML = `<div class="empty-state"><p>⏳ Loading stock-in…</p></div>`;
+    return;
+  }
+  if (!state.stockInFeed.length) {
+    list.innerHTML = `<div class="empty-state"><p>No stock-in movements yet.</p></div>`;
+    return;
+  }
+
+  list.innerHTML = state.stockInFeed.map(m => {
+    const when = m.createdAt?.toDate?.()?.toLocaleString("en-PH") || "";
+    return `
+      <div class="user-row approved">
+        <div class="user-info">
+          <div class="user-mail">${escHtml(m.name || "(item)")}
+            <span class="role-badge owner">+${Number(m.qty) || 0}</span></div>
+          <div class="user-meta">
+            Store: ${escHtml(wsName(m.workspaceId))} · ${escHtml(when)}
+          </div>
+        </div>
+      </div>`;
+  }).join("");
+}
+
 function renderAdminUsers() {
   const pendingList = $("pending-users-list");
   const allList = $("all-users-list");
@@ -1089,7 +1171,7 @@ function onLoggedOut() {
   stopAutoSyncTicker();
   stopThemeRotationTicker();
   stopUserCountTicker();
-  
+
   // ✅ Pause music on logout
   if (window.pauseBackgroundMusic) window.pauseBackgroundMusic();
 
@@ -1195,6 +1277,9 @@ function onApproved(userData) {
     startUserAdminListener();
     startWorkspaceAdminListener();
   }
+
+  // ✅ Super admin: live stock-in across all stores
+  if (isSuper) startStockInMonitor();
 
   /* ---------- TERMS GATE ---------- */
   const uid = state.currentUser?.uid;
@@ -1818,17 +1903,55 @@ window.pauseBackgroundMusic = () => {
   if (music.player && music.ready) music.player.pauseVideo();
 };
 
-/* ---------- Play/pause button ---------- */
+/* ---------- Play/pause and next buttons ---------- */
 document.addEventListener("DOMContentLoaded", () => {
   const btn = document.getElementById("music-toggle");
-  if (!btn) return;
-  btn.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!music.player || !music.ready) return;
-    if (music.playing) window.pauseBackgroundMusic();
-    else window.startBackgroundMusic();
-  });
+  if (btn) {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!music.player || !music.ready) return;
+      if (music.playing) window.pauseBackgroundMusic();
+      else window.startBackgroundMusic();
+    });
+  }
+
+  const nextBtn = document.getElementById("music-next");
+  if (nextBtn) {
+    nextBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!music.player || !music.ready) return;
+
+      // Make sure the widget shows "playing" after skipping, even if it was paused
+      music.wantPlay = true;
+
+      if (music.fallbackMode) {
+        // Native playlist mode: let YouTube's player move to the next video
+        music.player.nextVideo();
+      } else {
+        // Playlist fetched via the Data API: use our own track order
+        nextTrack();
+      }
+    });
+  }
 });
+
+/* ---------- Mobile: fade music widget, reveal on tap ---------- */
+(function wireMusicWidgetFade() {
+  const widget = document.getElementById("music-widget");
+  if (!widget) return;
+  let fadeTimer = null;
+
+  const reveal = () => {
+    widget.classList.add("is-active");
+    clearTimeout(fadeTimer);
+    fadeTimer = setTimeout(() => widget.classList.remove("is-active"), 3000);
+  };
+
+  widget.addEventListener("touchstart", reveal, { passive: true });
+  widget.addEventListener("click", reveal);
+  // Start faded, no reveal on load
+})();
 
 boot();

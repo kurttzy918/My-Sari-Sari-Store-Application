@@ -241,3 +241,24 @@
   #page-dashboard .chart-wrapper { height: 220px; }
   #page-dashboard .pie-wrapper   { height: 240px; }
 }
+/* Background music widget: fade out on mobile, reappear on touch */
+@media (max-width: 899px) {
+  .music-widget {
+    opacity: 0.25;
+    transform: scale(0.8);
+    transform-origin: bottom right;
+    transition: opacity 0.4s ease, transform 0.4s ease;
+    pointer-events: auto;
+  }
+
+  .music-widget:hover,
+  .music-widget:focus-within,
+  .music-widget.is-active {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .music-widget .music-info {
+    display: none;
+  }
+}
